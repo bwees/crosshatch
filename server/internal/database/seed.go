@@ -59,6 +59,6 @@ var filamentPresets = []models.Filament{
 
 // seedFilaments inserts the built-in filament presets, leaving any existing
 // rows (auto-added or edited) untouched.
-func seedFilaments(db *gorm.DB) {
-	db.Clauses(clause.OnConflict{DoNothing: true}).Create(&filamentPresets)
+func seedFilaments(db *gorm.DB) error {
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&filamentPresets).Error
 }

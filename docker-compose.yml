@@ -20,9 +20,6 @@ services:
       - GO2RTC_WS_URL=ws://go2rtc:1984
       - GO2RTC_API_URL=http://go2rtc:1984
       - DATA_DIR=/data
-      # Trust the Vite dev server for Websocket connections (CORS). Set
-      # WS_ALLOWED_ORIGINS in a local .env to add your own origins.
-      - WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS:-http://localhost:5173}
     volumes:
       - ./server:/app/server
       - ./docker/data:/data

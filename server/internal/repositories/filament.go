@@ -1,6 +1,8 @@
 package repositories
 
 import (
+	"context"
+
 	"crosshatch/internal/database/models"
 
 	"gorm.io/gorm"
@@ -11,10 +13,10 @@ type FilamentRepository struct {
 	db *gorm.DB
 }
 
-func (r *FilamentRepository) GetFilaments() ([]models.Filament, error) {
+func (r *FilamentRepository) GetFilaments(ctx context.Context) ([]models.Filament, error) {
 	filaments := []models.Filament{}
 
-	err := r.db.Order("brand, name").Find(&filaments).Error
+	err := r.db.WithContext(ctx).Order("brand, name").Find(&filaments).Error
 	if err != nil {
 		return []models.Filament{}, err
 	}
@@ -24,11 +26,11 @@ func (r *FilamentRepository) GetFilaments() ([]models.Filament, error) {
 
 // CreateMissing inserts filaments that aren't already in the catalog, leaving
 // existing rows untouched.
-func (r *FilamentRepository) CreateMissing(filaments []models.Filament) error {
+func (r *FilamentRepository) CreateMissing(ctx context.Context, filaments []models.Filament) error {
 	if len(filaments) == 0 {
 		return nil
 	}
-	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&filaments).Error
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&filaments).Error
 }
 
 func NewFilamentRepository(db *gorm.DB) *FilamentRepository {

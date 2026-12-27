@@ -34,10 +34,10 @@ var cancelCodes = map[uint32]bool{
 
 // PrinterError is a decoded Bambu print_error code.
 type PrinterError struct {
-	Code      string `json:"code" validate:"required"`    // dashed for display, e.g. "0300-400C"
-	Summary   string `json:"summary" validate:"required"` // first sentence, for tight spaces
-	Message   string `json:"message,omitempty"`           // full text, empty for unknown codes
-	Cancelled bool   `json:"cancelled"`                   // user cancel rather than a fault
+	Code      string `json:"code"`              // dashed for display, e.g. "0300-400C"
+	Summary   string `json:"summary"`           // first sentence, for tight spaces
+	Message   string `json:"message,omitempty"` // full text, empty for unknown codes
+	Cancelled bool   `json:"cancelled"`         // user cancel rather than a fault
 }
 
 // DecodePrintError turns a raw Bambu print_error value into a PrinterError, or

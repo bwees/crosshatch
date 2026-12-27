@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"time"
-
-	"go.uber.org/fx"
 )
 
 type Client struct {
@@ -102,11 +100,9 @@ func (r *Client) UpdateStream(id string, streamURL string) error {
 	return nil
 }
 
-func NewClient() *Client {
+func NewClient(c config.Go2RTC) *Client {
 	return &Client{
-		baseURL: config.Go2RTCAPIURL(),
+		baseURL: c.APIURL.String(),
 		client:  &http.Client{Timeout: 10 * time.Second},
 	}
 }
-
-var Module = fx.Provide(NewClient)

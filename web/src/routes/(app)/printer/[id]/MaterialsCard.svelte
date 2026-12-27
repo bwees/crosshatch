@@ -53,7 +53,7 @@
 
 	async function unload() {
 		if (currentlyLoadedUnitID === undefined) return;
-		await unloadMaterial(printer?.serial ?? '', currentlyLoadedUnitID.toString());
+		await unloadMaterial(printer?.serial ?? '', currentlyLoadedUnitID);
 	}
 </script>
 

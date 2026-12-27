@@ -1,6 +1,8 @@
 package database
 
 import (
+	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 
@@ -8,24 +10,28 @@ import (
 	"crosshatch/internal/database/models"
 
 	"github.com/glebarez/sqlite"
-	"go.uber.org/fx"
 	"gorm.io/gorm"
 )
 
-func NewDatabase() *gorm.DB {
-	dataDir := config.DataDir()
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		panic("failed to create data directory")
+func Open(c config.Config) (*gorm.DB, error) {
+	if err := os.MkdirAll(c.DataDir, 0o755); err != nil {
+		return nil, err
 	}
+	return gorm.Open(sqlite.Open(filepath.Join(c.DataDir, "crosshatch.db")), &gorm.Config{})
+}
 
-	dsn := filepath.Join(dataDir, "crosshatch.db")
+// OpenSQL gives gusset the connection to close at the shutdown.
+func OpenSQL(db *gorm.DB) (*sql.DB, error) { return db.DB() }
 
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	if err != nil {
-		panic("failed to connect database")
-	}
+type Migrator struct {
+	db *gorm.DB
+}
 
-	db.AutoMigrate(
+func NewMigrator(db *gorm.DB) *Migrator { return &Migrator{db: db} }
+
+func (m *Migrator) Migrate(ctx context.Context) error {
+	db := m.db.WithContext(ctx)
+	if err := db.AutoMigrate(
 		&models.Printer{},
 		&models.Filament{},
 		&models.User{},
@@ -33,13 +39,8 @@ func NewDatabase() *gorm.DB {
 		&models.PushSubscription{},
 		&models.NotificationSetting{},
 		&models.AppConfig{},
-	)
-
-	seedFilaments(db)
-
-	return db
+	); err != nil {
+		return err
+	}
+	return seedFilaments(db)
 }
-
-var Module = fx.Provide(
-	NewDatabase,
-)

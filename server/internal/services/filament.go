@@ -1,17 +1,21 @@
 package services
 
 import (
+	"context"
+
 	"crosshatch/internal/database/models"
 	"crosshatch/internal/dtos"
 	"crosshatch/internal/repositories"
+
+	"github.com/bwees/gusset"
 )
 
 type FilamentService struct {
 	filamentRepo *repositories.FilamentRepository
 }
 
-func (s *FilamentService) GetFilaments() ([]models.Filament, error) {
-	return s.filamentRepo.GetFilaments()
+func (s *FilamentService) GetFilaments(ctx context.Context, _ gusset.None) ([]models.Filament, error) {
+	return s.filamentRepo.GetFilaments(ctx)
 }
 
 // filamentsFromStatus derives catalog entries from the loaded trays of a
