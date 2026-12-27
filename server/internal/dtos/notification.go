@@ -9,27 +9,39 @@ const (
 )
 
 type VapidDto struct {
-	PublicKey string `json:"publicKey" validate:"required"`
+	PublicKey string `json:"publicKey"`
 }
 
 type PushSubscriptionDto struct {
-	DeviceId string `json:"deviceId" validate:"required"`
-	Endpoint string `json:"endpoint" validate:"required"`
-	P256dh   string `json:"p256dh" validate:"required"`
-	Auth     string `json:"auth" validate:"required"`
+	DeviceId string `json:"deviceId" minLength:"1"`
+	Endpoint string `json:"endpoint" minLength:"1"`
+	P256dh   string `json:"p256dh" minLength:"1"`
+	Auth     string `json:"auth" minLength:"1"`
+	User     UserDto
 }
 
 type UnsubscribeDto struct {
-	DeviceId string `json:"deviceId" validate:"required"`
+	DeviceId string `json:"deviceId" minLength:"1"`
 }
 
 type TestNotificationDto struct {
-	DeviceId string `json:"deviceId" validate:"required"`
-	Serial   string `json:"serial" validate:"required"`
+	DeviceId string `json:"deviceId" minLength:"1"`
+	Serial   string `json:"serial" minLength:"1"`
 }
 
 type NotificationSettingsDto struct {
 	Enabled        bool `json:"enabled"`
 	NotifyComplete bool `json:"notifyComplete"`
 	NotifyError    bool `json:"notifyError"`
+}
+
+type NotificationSettingsPathDto struct {
+	DeviceId string `path:"deviceId"`
+	Serial   string `path:"serial"`
+}
+
+type UpdateNotificationSettingsDto struct {
+	NotificationSettingsPathDto
+	NotificationSettingsDto
+	User UserDto
 }

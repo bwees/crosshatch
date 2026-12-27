@@ -1,22 +1,55 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 
+	"crosshatch/internal/config"
+	"crosshatch/internal/database/models"
 	"crosshatch/internal/dtos"
+	"crosshatch/internal/events"
 	"crosshatch/internal/repositories"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
+)
+
+const (
+	pushAttempts = 3
+	pushTTL      = 60
 )
 
 type NotificationService struct {
+	jobs          *gusset.Jobs
 	printers      *repositories.PrinterRepository
 	notifications *repositories.NotificationRepository
-	vapid         *VapidService
+	appConfig     *repositories.AppConfigRepository
+	vapid         config.Vapid
+}
+
+func NewNotificationService(
+	jobs *gusset.Jobs,
+	printers *repositories.PrinterRepository,
+	notifications *repositories.NotificationRepository,
+	appConfig *repositories.AppConfigRepository,
+	vapid config.Vapid,
+) *NotificationService {
+	return &NotificationService{
+		jobs:          jobs,
+		printers:      printers,
+		notifications: notifications,
+		appConfig:     appConfig,
+		vapid:         vapid,
+	}
+}
+
+func (s *NotificationService) RegisterHandlers(h *gusset.Handlers) {
+	h.Event(s.statusChanged)
+	h.Job(s.sendPush, gusset.HandlerOptions{Attempts: pushAttempts})
 }
 
 type pushPayload struct {
@@ -62,116 +95,117 @@ func classifyTransition(name string, prev, next *dtos.PrinterStatus) (pushMessag
 	return pushMessage{}, false
 }
 
-func (s *NotificationService) onTransition(serial string, prev, next *dtos.PrinterStatus) {
-	msg, ok := classifyTransition(s.printerName(serial), prev, next)
+// statusChanged sends a push notification to every device subscribed to the
+// transition for this printer.
+func (s *NotificationService) statusChanged(ctx context.Context, e events.PrinterStatusChanged) error {
+	msg, ok := classifyTransition(s.printerName(ctx, e.Serial), e.Previous, &e.Status)
 	if !ok {
-		return
+		return nil
 	}
-	s.deliver(serial, msg)
+
+	subs, err := s.notifications.SubscriptionsForEvent(ctx, e.Serial, msg.Event)
+	if err != nil {
+		return err
+	}
+
+	pushes := make([]events.SendPush, len(subs))
+	for i, sub := range subs {
+		pushes[i] = events.SendPush{DeviceID: sub.DeviceID, PrinterSerial: e.Serial, Title: msg.Title, Body: msg.Body}
+	}
+	return s.jobs.EnqueueAll(ctx, pushes)
 }
 
 // printerName returns the printer's display name, falling back to its serial.
-func (s *NotificationService) printerName(serial string) string {
-	if printer, err := s.printers.GetPrinterBySerial(serial); err == nil && printer != nil {
+func (s *NotificationService) printerName(ctx context.Context, serial string) string {
+	if printer, err := s.printers.GetPrinterBySerial(ctx, serial); err == nil && printer != nil {
 		return printer.Name
 	}
 	return serial
 }
 
-// deliver sends a push notification to every device subscribed to its event
-// for this printer.
-func (s *NotificationService) deliver(serial string, msg pushMessage) {
-	body, err := json.Marshal(pushPayload{
-		PrinterSerial: serial,
-		Title:         msg.Title,
-		Body:          msg.Body,
-		Tag:           "crosshatch-" + serial,
-	})
-	if err != nil {
-		slog.Error("failed to marshal notification payload", "error", err)
-		return
-	}
-
-	subs, err := s.notifications.SubscriptionsForEvent(serial, msg.Event)
-	if err != nil {
-		slog.Error("failed to find subscriptions", "serial", serial, "error", err)
-		return
-	}
-
-	for _, sub := range subs {
-		s.send(sub.Endpoint, sub.P256dh, sub.Auth, body)
-	}
-}
-
-// SendTest delivers a test notification directly to a single device, bypassing
-// the per-printer settings so a user can verify push works on this device.
-func (s *NotificationService) SendTest(deviceID, serial string) error {
-	sub, err := s.notifications.GetSubscriptionByDevice(deviceID)
-	if err != nil {
+func (s *NotificationService) sendPush(ctx context.Context, job events.SendPush) error {
+	sub, err := s.notifications.GetSubscriptionByDevice(ctx, job.DeviceID)
+	if err != nil || sub == nil {
 		return err
 	}
-	if sub == nil {
-		return fmt.Errorf("no push subscription for this device")
-	}
 
 	body, err := json.Marshal(pushPayload{
-		PrinterSerial: serial,
-		Title:         "Test notification",
-		Body:          s.printerName(serial) + " notifications are working",
-		Tag:           "crosshatch-" + serial,
+		PrinterSerial: job.PrinterSerial,
+		Title:         job.Title,
+		Body:          job.Body,
+		Tag:           "crosshatch-" + job.PrinterSerial,
 	})
 	if err != nil {
 		return err
 	}
 
-	s.send(sub.Endpoint, sub.P256dh, sub.Auth, body)
-	return nil
-}
-
-func (s *NotificationService) send(endpoint, p256dh, auth string, body []byte) {
-	sub := &webpush.Subscription{
-		Endpoint: endpoint,
-		Keys:     webpush.Keys{P256dh: p256dh, Auth: auth},
-	}
-
-	res, err := webpush.SendNotification(body, sub, &webpush.Options{
-		Subscriber:      s.vapid.Subject(),
-		VAPIDPublicKey:  s.vapid.PublicKey(),
-		VAPIDPrivateKey: s.vapid.PrivateKey(),
-		TTL:             60,
+	res, err := webpush.SendNotificationWithContext(ctx, body, &webpush.Subscription{
+		Endpoint: sub.Endpoint,
+		Keys:     webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth},
+	}, &webpush.Options{
+		Subscriber:      s.vapid.Subject,
+		VAPIDPublicKey:  s.vapid.PublicKey,
+		VAPIDPrivateKey: s.vapid.PrivateKey.Reveal(),
+		TTL:             pushTTL,
 	})
 	if err != nil {
-		slog.Error("failed to send web push", "endpoint", endpoint, "error", err)
-		return
+		return err
 	}
 	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone {
-		if err := s.notifications.DeleteSubscriptionByEndpoint(endpoint); err != nil {
-			slog.Error("failed to delete stale subscription", "endpoint", endpoint, "error", err)
-		}
-		return
+		return s.notifications.DeleteSubscriptionByEndpoint(ctx, sub.Endpoint)
 	}
 
-	if res.StatusCode >= 300 {
+	if res.StatusCode >= http.StatusMultipleChoices {
 		responseBody, _ := io.ReadAll(res.Body)
-		slog.Warn("web push rejected", "endpoint", endpoint, "status", res.StatusCode, "body", string(responseBody))
+		return fmt.Errorf("web push rejected with %s: %s", res.Status, responseBody)
 	}
+	return nil
 }
 
-func NewNotificationService(
-	printerSvc *PrinterService,
-	printers *repositories.PrinterRepository,
-	notifications *repositories.NotificationRepository,
-	vapid *VapidService,
-) *NotificationService {
-	svc := &NotificationService{
-		printers:      printers,
-		notifications: notifications,
-		vapid:         vapid,
+func (s *NotificationService) GetVapidConfig(context.Context, gusset.None) (dtos.VapidDto, error) {
+	return dtos.VapidDto{PublicKey: s.vapid.PublicKey}, nil
+}
+
+func (s *NotificationService) Subscribe(ctx context.Context, in dtos.PushSubscriptionDto) (gusset.None, error) {
+	return gusset.None{}, s.notifications.UpsertSubscription(ctx, in.DeviceId, in.User.ID, in.Endpoint, in.P256dh, in.Auth)
+}
+
+func (s *NotificationService) Unsubscribe(ctx context.Context, in dtos.UnsubscribeDto) (gusset.None, error) {
+	return gusset.None{}, s.notifications.DeleteSubscriptionByDevice(ctx, in.DeviceId)
+}
+
+// SendTest delivers a test notification directly to a single device, bypassing
+// the per-printer settings so a user can verify push works on this device.
+func (s *NotificationService) SendTest(ctx context.Context, in dtos.TestNotificationDto) (gusset.None, error) {
+	sub, err := s.notifications.GetSubscriptionByDevice(ctx, in.DeviceId)
+	if err != nil {
+		return gusset.None{}, err
 	}
+	if sub == nil {
+		return gusset.None{}, apperr.NotFound("no push subscription for this device")
+	}
+	return gusset.None{}, s.jobs.Enqueue(ctx, events.SendPush{
+		DeviceID:      in.DeviceId,
+		PrinterSerial: in.Serial,
+		Title:         "Test notification",
+		Body:          s.printerName(ctx, in.Serial) + " notifications are working",
+	})
+}
 
-	printerSvc.AddObserver(svc.onTransition)
+func (s *NotificationService) GetSettings(ctx context.Context, in dtos.NotificationSettingsPathDto) (dtos.NotificationSettingsDto, error) {
+	setting, err := s.notifications.GetSetting(ctx, in.DeviceId, in.Serial)
+	return setting.ToDto(), err
+}
 
-	return svc
+func (s *NotificationService) UpdateSettings(ctx context.Context, in dtos.UpdateNotificationSettingsDto) (dtos.NotificationSettingsDto, error) {
+	return in.NotificationSettingsDto, s.notifications.UpsertSetting(ctx, models.NotificationSetting{
+		DeviceID:       in.DeviceId,
+		PrinterSerial:  in.Serial,
+		UserID:         in.User.ID,
+		Enabled:        in.Enabled,
+		NotifyComplete: in.NotifyComplete,
+		NotifyError:    in.NotifyError,
+	})
 }

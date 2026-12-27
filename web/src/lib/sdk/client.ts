@@ -1,6 +1,6 @@
 /**
- * OpenAPI
- * 0.0.1
+ * crosshatch
+ * (devel)
  * DO NOT MODIFY - This file has been generated using oazapfts.
  * See https://www.npmjs.com/package/oazapfts
  */
@@ -17,34 +17,28 @@ export type LoginDto = {
     username: string;
 };
 export type UserDto = {
-    id?: string;
-    isAdmin?: boolean;
-    username?: string;
+    id: string;
+    isAdmin: boolean;
+    username: string;
 };
-export type HttpError = {
-    /** Human readable error message */
+export type Field = {
+    /** Name of the JSON field or parameter, such as members[0].userId */
+    field: string;
+    message: string;
+};
+export type Problem = {
+    /** Stable text for programs */
+    code: string;
+    /** Text for a person */
     detail?: string;
-    errors?: {
-        /** Additional information about the error */
-        more?: {
-            [key: string]: any;
-        };
-        /** For example, name of the parameter that caused the error */
-        name?: string;
-        /** Human readable error message */
-        reason?: string;
-    }[];
-    instance?: string;
-    /** HTTP status code */
-    status?: number;
-    /** Short title of the error */
-    title?: string;
-    /** URL of the error type. Can be used to lookup the error in a documentation */
-    "type"?: string;
+    /** Wrong fields of the input */
+    errors?: Field[];
+    requestId: string;
+    status: number;
+    title: string;
 };
-export type UnknownInterface = any;
 export type SetupStatusDto = {
-    setupRequired?: boolean;
+    setupRequired: boolean;
 };
 export type CreateUserDto = {
     isAdmin?: boolean;
@@ -60,9 +54,14 @@ export type Filament = {
     trayType: string;
 };
 export type NotificationSettingsDto = {
-    enabled?: boolean;
-    notifyComplete?: boolean;
-    notifyError?: boolean;
+    enabled: boolean;
+    notifyComplete: boolean;
+    notifyError: boolean;
+};
+export type UpdateNotificationSettingsDto = {
+    enabled: boolean;
+    notifyComplete: boolean;
+    notifyError: boolean;
 };
 export type PushSubscriptionDto = {
     auth: string;
@@ -98,851 +97,459 @@ export type UpdatePrinterDto = {
     name?: string;
 };
 export type StartDryingDto = {
-    coolingTemp?: number;
+    coolingTemp: number;
     duration: number;
     filament?: string;
     rotateTray?: boolean;
     temperature: number;
 };
+export type Fan = "part" | "aux" | "chamber";
 export type SetFanDto = {
-    fan: string;
-    speed?: number;
+    fan: Fan;
+    speed: number;
 };
 export type SetFilamentDto = {
-    amsId?: number;
+    amsId: number;
     nozzleTempMax: number;
     nozzleTempMin: number;
     trayColor: string;
-    trayId?: number;
+    trayId: number;
     trayInfoIdx: string;
     trayType: string;
 };
 export type SetLightDto = {
-    state?: boolean;
+    state: boolean;
 };
 export type SetPrintSpeedDto = {
     level: number;
 };
+export type AmsTray = {
+    brand?: string;
+    color?: string;
+    empty: boolean;
+    id: number;
+    kValue?: number;
+    loaded: boolean;
+    material?: string;
+    nozzleTempMax?: number;
+    nozzleTempMin?: number;
+    remaining?: number;
+    trayInfoIdx?: string;
+};
+export type AmsUnit = {
+    drying: boolean;
+    dryingTime: number;
+    humidity: number;
+    id: number;
+    supportsDrying: boolean;
+    temperature: number;
+    trays: AmsTray[];
+};
+export type Temperature = {
+    targetTemperature: number;
+    temperature: number;
+};
+export type ChamberStatus = {
+    controllable: boolean;
+    targetTemperature: number;
+    temperature: number;
+};
+export type PrinterError = {
+    cancelled: boolean;
+    code: string;
+    message?: string;
+    summary: string;
+};
+export type FanStatus = {
+    aux: number;
+    chamber: number;
+    part: number;
+};
 export type PrinterStatus = {
-    ams: {
-        drying: boolean;
-        dryingTime: number;
-        humidity: number;
-        id: number;
-        supportsDrying: boolean;
-        temperature: number;
-        trays: {
-            brand?: string;
-            color?: string;
-            empty: boolean;
-            id: number;
-            kValue?: number;
-            loaded: boolean;
-            material?: string;
-            nozzleTempMax?: number;
-            nozzleTempMin?: number;
-            remaining?: number;
-            trayInfoIdx?: string;
-        }[];
-    }[];
-    buildPlate: {
-        targetTemperature: number;
-        temperature: number;
-    };
-    chamber: {
-        controllable: boolean;
-        targetTemperature: number;
-        temperature: number;
-    };
+    ams: AmsUnit[];
+    buildPlate: Temperature;
+    chamber: ChamberStatus;
     chamberLight: boolean;
-    error?: {
-        cancelled?: boolean;
-        code: string;
-        message?: string;
-        summary: string;
-    };
-    externalSpool?: {
-        brand?: string;
-        color?: string;
-        empty: boolean;
-        id: number;
-        kValue?: number;
-        loaded: boolean;
-        material?: string;
-        nozzleTempMax?: number;
-        nozzleTempMin?: number;
-        remaining?: number;
-        trayInfoIdx?: string;
-    };
-    fans: {
-        aux: number;
-        chamber: number;
-        part: number;
-    };
+    error?: PrinterError;
+    externalSpool?: AmsTray;
+    fans: FanStatus;
     fileName?: string;
-    nozzle: {
-        targetTemperature: number;
-        temperature: number;
-    };
+    nozzle: Temperature;
     progress: number;
     speedLevel?: number;
     stage?: number;
     state: string;
     timeRemaining?: number;
 };
-/**
- * func3
- */
-export function login(loginDto: LoginDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export type PrinterStatusEventDto = {
+    ams: AmsUnit[];
+    buildPlate: Temperature;
+    chamber: ChamberStatus;
+    chamberLight: boolean;
+    error?: PrinterError;
+    externalSpool?: AmsTray;
+    fans: FanStatus;
+    fileName?: string;
+    nozzle: Temperature;
+    progress: number;
+    serial: string;
+    speedLevel?: number;
+    stage?: number;
+    state: string;
+    timeRemaining?: number;
+};
+export type LiveEvents = {
+    "printer.status": PrinterStatusEventDto;
+};
+export function login(loginDto: LoginDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: UserDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>("/api/auth/login", oazapfts.json({
         ...opts,
         method: "POST",
-        body: loginDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: loginDto
     })));
 }
-/**
- * func4
- */
-export function logout({ accept }: {
-    accept?: string;
+export function logout({ session }: {
+    session?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>("/api/auth/logout", {
         ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "POST"
     }));
 }
-/**
- * func5
- */
-export function getCurrentUser({ accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getCurrentUser(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: UserDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>("/api/auth/me", {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        ...opts
     }));
 }
-/**
- * func1
- */
-export function getSetupStatus({ accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getSetupStatus(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: SetupStatusDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>("/api/auth/setup", {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        ...opts
     }));
 }
-/**
- * func2
- */
-export function setup(createUserDto: CreateUserDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function setup(createUserDto: CreateUserDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: UserDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>("/api/auth/setup", oazapfts.json({
         ...opts,
         method: "POST",
-        body: createUserDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: createUserDto
     })));
 }
-/**
- * func1
- */
-export function getFilaments({ accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getFilaments(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: Filament[];
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
-    }>("/api/filament/", {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        data: Problem;
+    }>("/api/filament", {
+        ...opts
     }));
 }
-/**
- * func5
- */
-export function getPrinterNotificationSettings(deviceId: string, serial: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getPrinterNotificationSettings(deviceId: string, serial: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: NotificationSettingsDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>(`/api/notifications/settings/${encodeURIComponent(deviceId)}/${encodeURIComponent(serial)}`, {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        ...opts
     }));
 }
-/**
- * func6
- */
-export function updatePrinterNotificationSettings(deviceId: string, serial: string, notificationSettingsDto: NotificationSettingsDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function updatePrinterNotificationSettings(deviceId: string, serial: string, updateNotificationSettingsDto: UpdateNotificationSettingsDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: NotificationSettingsDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>(`/api/notifications/settings/${encodeURIComponent(deviceId)}/${encodeURIComponent(serial)}`, oazapfts.json({
         ...opts,
         method: "PUT",
-        body: notificationSettingsDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: updateNotificationSettingsDto
     })));
 }
-/**
- * func2
- */
-export function subscribeNotifications(pushSubscriptionDto: PushSubscriptionDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function subscribeNotifications(pushSubscriptionDto: PushSubscriptionDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>("/api/notifications/subscribe", oazapfts.json({
         ...opts,
         method: "POST",
-        body: pushSubscriptionDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: pushSubscriptionDto
     })));
 }
-/**
- * func4
- */
-export function testNotification(testNotificationDto: TestNotificationDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function testNotification(testNotificationDto: TestNotificationDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>("/api/notifications/test", oazapfts.json({
         ...opts,
         method: "POST",
-        body: testNotificationDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: testNotificationDto
     })));
 }
-/**
- * func3
- */
-export function unsubscribeNotifications(unsubscribeDto: UnsubscribeDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function unsubscribeNotifications(unsubscribeDto: UnsubscribeDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>("/api/notifications/unsubscribe", oazapfts.json({
         ...opts,
         method: "POST",
-        body: unsubscribeDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: unsubscribeDto
     })));
 }
-/**
- * func1
- */
-export function getVapidConfig({ accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getVapidConfig(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: VapidDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>("/api/notifications/vapid", {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        ...opts
     }));
 }
-/**
- * func1
- */
-export function getPrinters({ accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getPrinters(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: Printer[];
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
-    }>("/api/printer/", {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        data: Problem;
+    }>("/api/printer", {
+        ...opts
     }));
 }
-/**
- * func3
- */
-export function createPrinter(createPrinterDto: CreatePrinterDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function createPrinter(createPrinterDto: CreatePrinterDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 201;
         data: Printer;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
-    }>("/api/printer/", oazapfts.json({
+        data: Problem;
+    }>("/api/printer", oazapfts.json({
         ...opts,
         method: "PUT",
-        body: createPrinterDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: createPrinterDto
     })));
 }
-/**
- * func5
- */
-export function deletePrinter(serial: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function deletePrinter(serial: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}`, {
         ...opts,
-        method: "DELETE",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "DELETE"
     }));
 }
-/**
- * func4
- */
-export function updatePrinter(serial: string, updatePrinterDto: UpdatePrinterDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function updatePrinter(serial: string, updatePrinterDto?: UpdatePrinterDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: Printer;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}`, oazapfts.json({
         ...opts,
         method: "PATCH",
-        body: updatePrinterDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: updatePrinterDto
     })));
 }
-/**
- * func13
- */
-export function startDrying(serial: string, amsId: string, startDryingDto: StartDryingDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function startDrying(serial: string, amsId: number, startDryingDto: StartDryingDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/ams/${encodeURIComponent(amsId)}/dry`, oazapfts.json({
         ...opts,
         method: "POST",
-        body: startDryingDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: startDryingDto
     })));
 }
-/**
- * func14
- */
-export function stopDrying(serial: string, amsId: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function stopDrying(serial: string, amsId: number, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/ams/${encodeURIComponent(amsId)}/dry/stop`, {
         ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "POST"
     }));
 }
-/**
- * func11
- */
-export function setFan(serial: string, setFanDto: SetFanDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function setFan(serial: string, setFanDto: SetFanDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/fan`, oazapfts.json({
         ...opts,
         method: "POST",
-        body: setFanDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: setFanDto
     })));
 }
-/**
- * func12
- */
-export function setFilament(serial: string, setFilamentDto: SetFilamentDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function setFilament(serial: string, setFilamentDto: SetFilamentDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/filament`, oazapfts.json({
         ...opts,
         method: "POST",
-        body: setFilamentDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: setFilamentDto
     })));
 }
-/**
- * func9
- */
-export function setLight(serial: string, setLightDto: SetLightDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function setLight(serial: string, setLightDto: SetLightDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/light`, oazapfts.json({
         ...opts,
         method: "POST",
-        body: setLightDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: setLightDto
     })));
 }
-/**
- * func7
- */
-export function pausePrint(serial: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function pausePrint(serial: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/pause`, {
         ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "POST"
     }));
 }
-/**
- * func8
- */
-export function resumePrint(serial: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function resumePrint(serial: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/resume`, {
         ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "POST"
     }));
 }
-/**
- * func10
- */
-export function setPrintSpeed(serial: string, setPrintSpeedDto: SetPrintSpeedDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function setPrintSpeed(serial: string, setPrintSpeedDto: SetPrintSpeedDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/speed`, oazapfts.json({
         ...opts,
         method: "POST",
-        body: setPrintSpeedDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: setPrintSpeedDto
     })));
 }
-/**
- * func2
- */
-export function getPrinterStatus(serial: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getPrinterStatus(serial: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: PrinterStatus;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/status`, {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        ...opts
     }));
 }
-/**
- * func6
- */
-export function stopPrint(serial: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function stopPrint(serial: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/stop`, {
         ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "POST"
     }));
 }
-/**
- * func15
- */
-export function unloadMaterial(serial: string, amsId: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function unloadMaterial(serial: string, amsId: number, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/printer/${encodeURIComponent(serial)}/unload/${encodeURIComponent(amsId)}`, {
         ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "POST"
     }));
 }
-/**
- * func1
- */
-export function getUsers({ accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function getUsers(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: UserDto[];
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
-    }>("/api/users/", {
-        ...opts,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        data: Problem;
+    }>("/api/users", {
+        ...opts
     }));
 }
-/**
- * func2
- */
-export function createUser(createUserDto: CreateUserDto, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function createUser(createUserDto: CreateUserDto, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 201;
         data: UserDto;
     } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    } | {
         status: number;
-    }>("/api/users/", oazapfts.json({
+        data: Problem;
+    }>("/api/users", oazapfts.json({
         ...opts,
         method: "POST",
-        body: createUserDto,
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        body: createUserDto
     })));
 }
-/**
- * func3
- */
-export function deleteUser(id: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
+export function deleteUser(id: string, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 204;
-        data: UnknownInterface;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
     } | {
         status: number;
+        data: Problem;
     }>(`/api/users/${encodeURIComponent(id)}`, {
         ...opts,
-        method: "DELETE",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
+        method: "DELETE"
     }));
 }

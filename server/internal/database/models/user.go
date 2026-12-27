@@ -1,6 +1,8 @@
 package models
 
 import (
+	"crosshatch/internal/dtos"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -21,4 +23,8 @@ func (u *User) BeforeCreate(*gorm.DB) error {
 
 func (User) TableName() string {
 	return "user"
+}
+
+func (u *User) ToDto() dtos.UserDto {
+	return dtos.UserDto{ID: u.ID, Username: u.Username, IsAdmin: u.IsAdmin}
 }

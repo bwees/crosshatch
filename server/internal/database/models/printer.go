@@ -3,10 +3,10 @@ package models
 import "fmt"
 
 type Printer struct {
-	Serial     string `gorm:"primaryKey" json:"serial" validate:"required"`
-	Name       string `gorm:"not null" json:"name" validate:"required"`
-	HostIP     string `gorm:"not null" json:"hostIp" validate:"required"`
-	AccessCode string `gorm:"not null" json:"accessCode" validate:"required"`
+	Serial     string `gorm:"primaryKey" json:"serial"`
+	Name       string `gorm:"not null" json:"name"`
+	HostIP     string `gorm:"not null" json:"hostIp"`
+	AccessCode string `gorm:"not null" json:"accessCode"`
 }
 
 func (p *Printer) CameraURL() string {

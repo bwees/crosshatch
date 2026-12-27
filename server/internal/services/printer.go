@@ -2,95 +2,110 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"sync"
+
 	"crosshatch/internal/bambu"
 	"crosshatch/internal/database/models"
 	"crosshatch/internal/dtos"
+	"crosshatch/internal/events"
 	"crosshatch/internal/go2rtc"
 	"crosshatch/internal/repositories"
-	"crosshatch/internal/socketio"
-	"fmt"
-	"log/slog"
-	"sync"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 type PrinterService struct {
+	events       *gusset.Events
 	printerRepo  *repositories.PrinterRepository
 	camera       *go2rtc.Client
 	filamentRepo *repositories.FilamentRepository
-	socketio     *socketio.SocketIO
 
 	clientsMu sync.Mutex
 	clients   map[string]*bambu.BambuClient
 
 	statusMu    sync.RWMutex
 	statusCache map[string]dtos.PrinterStatus
-
-	observersMu sync.Mutex
-	observers   []StatusObserver
 }
 
-// StatusObserver is notified of every printer status transition. prev is nil
-// when no prior status has been cached for the printer.
-type StatusObserver func(serial string, prev, next *dtos.PrinterStatus)
-
-func (s *PrinterService) AddObserver(o StatusObserver) {
-	s.observersMu.Lock()
-	s.observers = append(s.observers, o)
-	s.observersMu.Unlock()
+func NewPrinterService(events *gusset.Events, printerRepo *repositories.PrinterRepository, camera *go2rtc.Client, filamentRepo *repositories.FilamentRepository) *PrinterService {
+	return &PrinterService{
+		events:       events,
+		printerRepo:  printerRepo,
+		camera:       camera,
+		filamentRepo: filamentRepo,
+		clients:      make(map[string]*bambu.BambuClient),
+		statusCache:  make(map[string]dtos.PrinterStatus),
+	}
 }
 
-func (s *PrinterService) GetPrinters() ([]models.Printer, error) {
-	return s.printerRepo.GetPrinters()
+func (s *PrinterService) RegisterHandlers(h *gusset.Handlers) {
+	h.Run(s.connectPrinterClients)
+	h.Run(s.reconcileCameraStreams)
 }
 
-func (s *PrinterService) CreatePrinter(dto dtos.CreatePrinterDto) (*models.Printer, error) {
-	printer, err := s.printerRepo.CreatePrinter(dto)
+func (s *PrinterService) OnStop(context.Context) error {
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+	for _, client := range s.clients {
+		client.Close()
+	}
+	return nil
+}
+
+func (s *PrinterService) ListPrinters(ctx context.Context, _ gusset.None) ([]models.Printer, error) {
+	return s.printerRepo.GetPrinters(ctx)
+}
+
+func (s *PrinterService) CreatePrinter(ctx context.Context, dto dtos.CreatePrinterDto) (*models.Printer, error) {
+	printer, err := s.printerRepo.CreatePrinter(ctx, dto)
 	if err != nil {
 		return nil, err
 	}
 
 	s.connectClient(*printer)
-	s.reconcileCameraStreams()
+	s.tryReconcileCameraStreams(ctx)
 
 	return printer, nil
 }
 
-func (s *PrinterService) UpdatePrinter(serial string, dto dtos.UpdatePrinterDto) (*models.Printer, error) {
-	existing, err := s.printerRepo.GetPrinterBySerial(serial)
+func (s *PrinterService) UpdatePrinter(ctx context.Context, dto dtos.UpdatePrinterDto) (*models.Printer, error) {
+	existing, err := s.printerRepo.GetPrinterBySerial(ctx, dto.Serial)
 	if err != nil {
 		return nil, err
 	}
 	if existing == nil {
-		return nil, fmt.Errorf("printer with serial %s not found", serial)
+		return nil, apperr.NotFound("printer with serial %s not found", dto.Serial)
 	}
 
-	updated, err := s.printerRepo.UpdatePrinter(serial, dto)
+	updated, err := s.printerRepo.UpdatePrinter(ctx, dto)
 	if err != nil {
 		return nil, err
 	}
 
-	s.reconcileCameraStreams()
+	s.tryReconcileCameraStreams(ctx)
 
 	return updated, nil
 }
 
-func (s *PrinterService) DeletePrinter(serial string) error {
-	if err := s.printerRepo.DeletePrinter(serial); err != nil {
-		return err
+func (s *PrinterService) DeletePrinter(ctx context.Context, in dtos.PrinterPathDto) (gusset.None, error) {
+	if err := s.printerRepo.DeletePrinter(ctx, in.Serial); err != nil {
+		return gusset.None{}, err
 	}
 
-	s.disconnectClient(serial)
-	s.reconcileCameraStreams()
+	s.disconnectClient(in.Serial)
+	s.tryReconcileCameraStreams(ctx)
 
-	return nil
+	return gusset.None{}, nil
 }
 
 // connectClient creates and registers a Bambu MQTT client for a printer,
 // replacing any existing client for the same serial.
 func (s *PrinterService) connectClient(printer models.Printer) {
-	client := bambu.NewBambuClient(printer.HostIP, printer.AccessCode, printer.Serial, s.onPrinterStatusUpdate)
+	client := bambu.NewBambuClient(printer.HostIP, printer.AccessCode, printer.Serial, s.UpdateStatus)
 
 	s.clientsMu.Lock()
 	if existing, ok := s.clients[printer.Serial]; ok {
@@ -112,160 +127,123 @@ func (s *PrinterService) disconnectClient(serial string) {
 	}
 }
 
-// client returns the Bambu MQTT client for a serial, or an error if no client
-// is registered (e.g. the printer does not exist).
-func (s *PrinterService) client(serial string) (*bambu.BambuClient, error) {
+// withClient runs fn against the Bambu MQTT client for a serial.
+func (s *PrinterService) withClient(serial string, fn func(*bambu.BambuClient) error) (gusset.None, error) {
 	s.clientsMu.Lock()
 	client, ok := s.clients[serial]
 	s.clientsMu.Unlock()
 
 	if !ok {
-		return nil, fmt.Errorf("MQTT client for printer %s not found", serial)
+		return gusset.None{}, apperr.NotFound("printer with serial %s not found", serial)
 	}
-	return client, nil
+	return gusset.None{}, fn(client)
 }
 
-// withClient resolves the Bambu client for a serial and runs fn against it,
-// so the control methods below don't each repeat the lookup-and-check.
-func (s *PrinterService) withClient(serial string, fn func(*bambu.BambuClient) error) error {
-	client, err := s.client(serial)
-	if err != nil {
-		return err
-	}
-	return fn(client)
+func (s *PrinterService) StopPrint(_ context.Context, in dtos.PrinterPathDto) (gusset.None, error) {
+	return s.withClient(in.Serial, (*bambu.BambuClient).StopPrint)
 }
 
-func (s *PrinterService) StopPrint(serial string) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.StopPrint() })
+func (s *PrinterService) PausePrint(_ context.Context, in dtos.PrinterPathDto) (gusset.None, error) {
+	return s.withClient(in.Serial, (*bambu.BambuClient).PausePrint)
 }
 
-func (s *PrinterService) PausePrint(serial string) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.PausePrint() })
+func (s *PrinterService) ResumePrint(_ context.Context, in dtos.PrinterPathDto) (gusset.None, error) {
+	return s.withClient(in.Serial, (*bambu.BambuClient).ResumePrint)
 }
 
-func (s *PrinterService) ResumePrint(serial string) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.ResumePrint() })
+func (s *PrinterService) SetLight(_ context.Context, in dtos.SetLightDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error { return c.SetLight(in.State) })
 }
 
-func (s *PrinterService) SetLight(serial string, on bool) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.SetLight(on) })
+func (s *PrinterService) UnloadMaterial(_ context.Context, in dtos.AMSPathDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error { return c.UnloadMaterial(in.AmsID) })
 }
 
-func (s *PrinterService) UnloadMaterial(serial string, amsID int) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.UnloadMaterial(amsID) })
-}
-
-func (s *PrinterService) StartDrying(serial string, amsID int, dto dtos.StartDryingDto) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error {
-		return c.StartDrying(amsID, dto.Temperature, dto.Duration, dto.CoolingTemp, dto.Filament, dto.RotateTray)
+func (s *PrinterService) StartDrying(_ context.Context, in dtos.StartDryingDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error {
+		return c.StartDrying(in.AmsID, in.Temperature, in.Duration, in.CoolingTemp, in.Filament, in.RotateTray)
 	})
 }
 
-func (s *PrinterService) StopDrying(serial string, amsID int) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.StopDrying(amsID) })
+func (s *PrinterService) StopDrying(_ context.Context, in dtos.AMSPathDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error { return c.StopDrying(in.AmsID) })
 }
 
-func (s *PrinterService) SetPrintSpeed(serial string, level int) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.SetPrintSpeed(level) })
+func (s *PrinterService) SetPrintSpeed(_ context.Context, in dtos.SetPrintSpeedDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error { return c.SetPrintSpeed(in.Level) })
 }
 
-var fanNodes = map[string]int{
-	"part":    bambu.FanPart,
-	"aux":     bambu.FanAux,
-	"chamber": bambu.FanChamber,
+var fanNodes = map[dtos.Fan]int{
+	dtos.FanPart:    bambu.FanPart,
+	dtos.FanAux:     bambu.FanAux,
+	dtos.FanChamber: bambu.FanChamber,
 }
 
-func (s *PrinterService) SetFan(serial string, fan string, speed int) error {
-	node, ok := fanNodes[fan]
-	if !ok {
-		return fmt.Errorf("unknown fan %q", fan)
-	}
-	return s.withClient(serial, func(c *bambu.BambuClient) error { return c.SetFanSpeed(node, speed) })
+func (s *PrinterService) SetFan(_ context.Context, in dtos.SetFanDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error { return c.SetFanSpeed(fanNodes[in.Fan], in.Speed) })
 }
 
-func (s *PrinterService) SetFilament(serial string, dto dtos.SetFilamentDto) error {
-	return s.withClient(serial, func(c *bambu.BambuClient) error {
-		return c.SetFilament(dto.AmsID, dto.TrayID, dto.TrayInfoIdx, dto.TrayColor, dto.TrayType, dto.NozzleTempMin, dto.NozzleTempMax)
+func (s *PrinterService) SetFilament(_ context.Context, in dtos.SetFilamentDto) (gusset.None, error) {
+	return s.withClient(in.Serial, func(c *bambu.BambuClient) error {
+		return c.SetFilament(in.AmsID, in.TrayID, in.TrayInfoIdx, in.TrayColor, in.TrayType, in.NozzleTempMin, in.NozzleTempMax)
 	})
 }
 
-// printerStatusPayload flattens the printer status alongside its serial, so the
-// emitted event matches the `{ serial, ...status }` shape the clients expect.
-type printerStatusPayload struct {
-	Serial string `json:"serial"`
-	dtos.PrinterStatus
-}
-
-// onPrinterStatusUpdate is handed to each Bambu client; it projects the merged
-// MQTT print state into a status DTO and broadcasts it.
-func (s *PrinterService) onPrinterStatusUpdate(serial string, state *dtos.BambuPrintState) {
+// UpdateStatus is handed to each Bambu client; it projects the merged
+// MQTT print state into a status DTO and publishes the change.
+func (s *PrinterService) UpdateStatus(serial string, state *dtos.BambuPrintState) {
+	ctx := context.Background()
 	status := dtos.StatusFromMQTT(state)
 
-	if err := s.filamentRepo.CreateMissing(filamentsFromStatus(status)); err != nil {
+	if err := s.filamentRepo.CreateMissing(ctx, filamentsFromStatus(status)); err != nil {
 		slog.Error("failed to record filaments", "serial", serial, "error", err)
 	}
 
-	s.statusMu.RLock()
-	var prev *dtos.PrinterStatus
-	if cached, ok := s.statusCache[serial]; ok {
-		prevCopy := cached
-		prev = &prevCopy
-	}
-	s.statusMu.RUnlock()
-
-	s.BroadcastStatus(serial, status)
-	s.notifyObservers(serial, prev, &status)
-}
-
-func (s *PrinterService) notifyObservers(serial string, prev, next *dtos.PrinterStatus) {
-	s.observersMu.Lock()
-	observers := s.observers
-	s.observersMu.Unlock()
-
-	for _, o := range observers {
-		o(serial, prev, next)
+	event := events.PrinterStatusChanged{Serial: serial, Previous: s.replaceStatus(serial, status), Status: status}
+	if err := s.events.Publish(ctx, event); err != nil {
+		slog.Error("failed to publish printer status", "serial", serial, "error", err)
 	}
 }
 
-func (s *PrinterService) BroadcastStatus(serial string, status dtos.PrinterStatus) {
+// replaceStatus returns the status that it replaces, or nil for the first one.
+func (s *PrinterService) replaceStatus(serial string, status dtos.PrinterStatus) *dtos.PrinterStatus {
 	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	previous, ok := s.statusCache[serial]
 	s.statusCache[serial] = status
-	s.statusMu.Unlock()
-
-	s.socketio.Emit("printer.status", printerStatusPayload{Serial: serial, PrinterStatus: status})
+	if !ok {
+		return nil
+	}
+	return &previous
 }
 
 // GetStatus returns the latest known status for a printer, or an error if no
 // status has been received yet (e.g. the printer is offline or unknown).
-func (s *PrinterService) GetStatus(serial string) (*dtos.PrinterStatus, error) {
-	s.statusMu.RLock()
-	status, ok := s.statusCache[serial]
-	s.statusMu.RUnlock()
-
+func (s *PrinterService) GetStatus(_ context.Context, in dtos.PrinterPathDto) (dtos.PrinterStatus, error) {
+	status, ok := s.Statuses()[in.Serial]
 	if !ok {
-		return nil, fmt.Errorf("no status available for printer %s", serial)
+		return dtos.PrinterStatus{}, apperr.NotFound("no status available for printer %s", in.Serial)
 	}
-	return &status, nil
+	return status, nil
 }
 
-func (s *PrinterService) replayStatus(emit socketio.EmitFunc) {
+// Statuses returns the latest known status of each printer by its serial.
+func (s *PrinterService) Statuses() map[string]dtos.PrinterStatus {
 	s.statusMu.RLock()
 	defer s.statusMu.RUnlock()
-	for serial, status := range s.statusCache {
-		emit("printer.status", printerStatusPayload{Serial: serial, PrinterStatus: status})
-	}
+	return maps.Clone(s.statusCache)
 }
 
-func (s *PrinterService) connectPrinterClients() {
-	printers, err := s.GetPrinters()
+func (s *PrinterService) connectPrinterClients(ctx context.Context) error {
+	printers, err := s.printerRepo.GetPrinters(ctx)
 	if err != nil {
-		slog.Error("failed to fetch printers", "error", err)
-		return
+		return err
 	}
 
 	for _, printer := range printers {
 		s.connectClient(printer)
 	}
+	return nil
 }
 
 func containsPrinter(printers []models.Printer, serial string) bool {
@@ -277,19 +255,24 @@ func containsPrinter(printers []models.Printer, serial string) bool {
 	return false
 }
 
-func (s *PrinterService) reconcileCameraStreams() {
+// tryReconcileCameraStreams keeps a change of a printer when go2rtc is down.
+func (s *PrinterService) tryReconcileCameraStreams(ctx context.Context) {
+	if err := s.reconcileCameraStreams(ctx); err != nil {
+		slog.Error("failed to reconcile camera streams", "error", err)
+	}
+}
+
+func (s *PrinterService) reconcileCameraStreams(ctx context.Context) error {
 	slog.Info("reconciling camera streams with printers")
 
-	printers, err := s.GetPrinters()
+	printers, err := s.printerRepo.GetPrinters(ctx)
 	if err != nil {
-		slog.Error("failed to fetch printers for stream reconciliation", "error", err)
-		return
+		return err
 	}
 
 	streams, err := s.camera.GetStreams()
 	if err != nil {
-		slog.Error("failed to fetch camera streams for reconciliation", "error", err)
-		return
+		return fmt.Errorf("fetch camera streams: %w", err)
 	}
 
 	for _, printer := range printers {
@@ -314,36 +297,5 @@ func (s *PrinterService) reconcileCameraStreams() {
 			}
 		}
 	}
-}
-
-func NewPrinterService(lc fx.Lifecycle, printerRepo *repositories.PrinterRepository, camera *go2rtc.Client, filamentRepo *repositories.FilamentRepository, socket *socketio.SocketIO) *PrinterService {
-	svc := &PrinterService{
-		printerRepo:  printerRepo,
-		camera:       camera,
-		filamentRepo: filamentRepo,
-		socketio:     socket,
-		clients:      make(map[string]*bambu.BambuClient),
-		statusCache:  make(map[string]dtos.PrinterStatus),
-	}
-
-	// Send each newly connected client the latest known status for every printer.
-	socket.OnConnect(svc.replayStatus)
-
-	lc.Append(fx.Hook{
-		OnStart: func(ctx context.Context) error {
-			go svc.connectPrinterClients()
-			go svc.reconcileCameraStreams()
-			return nil
-		},
-		OnStop: func(ctx context.Context) error {
-			svc.clientsMu.Lock()
-			defer svc.clientsMu.Unlock()
-			for _, client := range svc.clients {
-				client.Close()
-			}
-			return nil
-		},
-	})
-
-	return svc
+	return nil
 }

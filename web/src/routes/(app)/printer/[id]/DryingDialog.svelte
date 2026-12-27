@@ -36,7 +36,7 @@
 		if (!printer?.serial) return;
 		busy = true;
 		try {
-			await startDrying(printer.serial, amsId.toString(), {
+			await startDrying(printer.serial, amsId, {
 				temperature,
 				duration,
 				coolingTemp: COOLING_TEMP
@@ -51,7 +51,7 @@
 		if (!printer?.serial) return;
 		busy = true;
 		try {
-			await stopDrying(printer.serial, amsId.toString());
+			await stopDrying(printer.serial, amsId);
 			open = false;
 		} finally {
 			busy = false;

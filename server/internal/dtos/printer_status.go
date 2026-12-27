@@ -16,20 +16,20 @@ const (
 )
 
 type Temperature struct {
-	Temperature       float64 `json:"temperature" validate:"required"`
-	TargetTemperature float64 `json:"targetTemperature" validate:"required"`
+	Temperature       float64 `json:"temperature"`
+	TargetTemperature float64 `json:"targetTemperature"`
 }
 
 type ChamberStatus struct {
-	Temperature       float64 `json:"temperature" validate:"required"`
-	TargetTemperature float64 `json:"targetTemperature" validate:"required"`
-	Controllable      bool    `json:"controllable" validate:"required"`
+	Temperature       float64 `json:"temperature"`
+	TargetTemperature float64 `json:"targetTemperature"`
+	Controllable      bool    `json:"controllable"`
 }
 
 type AMSTray struct {
-	ID            int      `json:"id" validate:"required"`
-	Empty         bool     `json:"empty" validate:"required"`
-	Loaded        bool     `json:"loaded" validate:"required"`
+	ID            int      `json:"id"`
+	Empty         bool     `json:"empty"`
+	Loaded        bool     `json:"loaded"`
 	Material      *string  `json:"material,omitempty"`
 	Brand         *string  `json:"brand,omitempty"`
 	TrayInfoIdx   *string  `json:"trayInfoIdx,omitempty"`
@@ -41,36 +41,36 @@ type AMSTray struct {
 }
 
 type AMSUnit struct {
-	ID             int       `json:"id" validate:"required"`
-	Humidity       float64   `json:"humidity" validate:"required"`
-	Temperature    float64   `json:"temperature" validate:"required"`
-	DryingTime     float64   `json:"dryingTime" validate:"required"`
-	SupportsDrying bool      `json:"supportsDrying" validate:"required"`
-	Drying         bool      `json:"drying" validate:"required"`
-	Trays          []AMSTray `json:"trays" validate:"required"`
+	ID             int       `json:"id"`
+	Humidity       float64   `json:"humidity"`
+	Temperature    float64   `json:"temperature"`
+	DryingTime     float64   `json:"dryingTime"`
+	SupportsDrying bool      `json:"supportsDrying"`
+	Drying         bool      `json:"drying"`
+	Trays          []AMSTray `json:"trays"`
 }
 
 type FanStatus struct {
-	Part    int `json:"part" validate:"required"`
-	Aux     int `json:"aux" validate:"required"`
-	Chamber int `json:"chamber" validate:"required"`
+	Part    int `json:"part"`
+	Aux     int `json:"aux"`
+	Chamber int `json:"chamber"`
 }
 
 type PrinterStatus struct {
-	State         string        `json:"state" validate:"required"`
+	State         string        `json:"state"`
 	Error         *PrinterError `json:"error,omitempty"`
 	Stage         *PrinterStage `json:"stage,omitempty"`
-	Progress      float64       `json:"progress" validate:"required"`
+	Progress      float64       `json:"progress"`
 	FileName      *string       `json:"fileName,omitempty"`
 	TimeRemaining *float64      `json:"timeRemaining,omitempty"`
-	BuildPlate    Temperature   `json:"buildPlate" validate:"required"`
-	Nozzle        Temperature   `json:"nozzle" validate:"required"`
-	Chamber       ChamberStatus `json:"chamber" validate:"required"`
-	AMS           []AMSUnit     `json:"ams" validate:"required"`
+	BuildPlate    Temperature   `json:"buildPlate"`
+	Nozzle        Temperature   `json:"nozzle"`
+	Chamber       ChamberStatus `json:"chamber"`
+	AMS           []AMSUnit     `json:"ams"`
 	ExternalSpool *AMSTray      `json:"externalSpool,omitempty"`
-	ChamberLight  bool          `json:"chamberLight" validate:"required"`
+	ChamberLight  bool          `json:"chamberLight"`
 	SpeedLevel    *int          `json:"speedLevel,omitempty"`
-	Fans          FanStatus     `json:"fans" validate:"required"`
+	Fans          FanStatus     `json:"fans"`
 }
 
 func StatusFromMQTT(s *BambuPrintState) PrinterStatus {

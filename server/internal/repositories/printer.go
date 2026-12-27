@@ -1,6 +1,8 @@
 package repositories
 
 import (
+	"context"
+
 	"crosshatch/internal/database/models"
 	"crosshatch/internal/dtos"
 
@@ -11,10 +13,10 @@ type PrinterRepository struct {
 	db *gorm.DB
 }
 
-func (r *PrinterRepository) GetPrinters() ([]models.Printer, error) {
+func (r *PrinterRepository) GetPrinters(ctx context.Context) ([]models.Printer, error) {
 	printers := []models.Printer{}
 
-	err := r.db.Find(&printers).Error
+	err := r.db.WithContext(ctx).Find(&printers).Error
 	if err != nil {
 		return []models.Printer{}, err
 	}
@@ -22,10 +24,10 @@ func (r *PrinterRepository) GetPrinters() ([]models.Printer, error) {
 	return printers, nil
 }
 
-func (r *PrinterRepository) GetPrinterBySerial(serial string) (*models.Printer, error) {
+func (r *PrinterRepository) GetPrinterBySerial(ctx context.Context, serial string) (*models.Printer, error) {
 	printer := models.Printer{}
 
-	err := r.db.First(&printer, "serial = ?", serial).Error
+	err := r.db.WithContext(ctx).First(&printer, "serial = ?", serial).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -36,7 +38,7 @@ func (r *PrinterRepository) GetPrinterBySerial(serial string) (*models.Printer, 
 	return &printer, nil
 }
 
-func (r *PrinterRepository) CreatePrinter(dto dtos.CreatePrinterDto) (*models.Printer, error) {
+func (r *PrinterRepository) CreatePrinter(ctx context.Context, dto dtos.CreatePrinterDto) (*models.Printer, error) {
 	printer := models.Printer{
 		Serial:     dto.Serial,
 		Name:       dto.Name,
@@ -44,14 +46,14 @@ func (r *PrinterRepository) CreatePrinter(dto dtos.CreatePrinterDto) (*models.Pr
 		AccessCode: dto.AccessCode,
 	}
 
-	if err := r.db.Create(&printer).Error; err != nil {
+	if err := r.db.WithContext(ctx).Create(&printer).Error; err != nil {
 		return nil, err
 	}
 
 	return &printer, nil
 }
 
-func (r *PrinterRepository) UpdatePrinter(serial string, dto dtos.UpdatePrinterDto) (*models.Printer, error) {
+func (r *PrinterRepository) UpdatePrinter(ctx context.Context, dto dtos.UpdatePrinterDto) (*models.Printer, error) {
 	updates := map[string]interface{}{}
 	if dto.Name != nil {
 		updates["name"] = *dto.Name
@@ -64,17 +66,17 @@ func (r *PrinterRepository) UpdatePrinter(serial string, dto dtos.UpdatePrinterD
 	}
 
 	if len(updates) > 0 {
-		err := r.db.Model(&models.Printer{}).Where("serial = ?", serial).Updates(updates).Error
+		err := r.db.WithContext(ctx).Model(&models.Printer{}).Where("serial = ?", dto.Serial).Updates(updates).Error
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	return r.GetPrinterBySerial(serial)
+	return r.GetPrinterBySerial(ctx, dto.Serial)
 }
 
-func (r *PrinterRepository) DeletePrinter(serial string) error {
-	return r.db.Delete(&models.Printer{}, "serial = ?", serial).Error
+func (r *PrinterRepository) DeletePrinter(ctx context.Context, serial string) error {
+	return r.db.WithContext(ctx).Delete(&models.Printer{}, "serial = ?", serial).Error
 }
 
 func NewPrinterRepository(db *gorm.DB) *PrinterRepository {

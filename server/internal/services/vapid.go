@@ -1,12 +1,12 @@
 package services
 
 import (
-	"crosshatch/internal/config"
+	"context"
+
 	"crosshatch/internal/database/models"
-	"crosshatch/internal/dtos"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
-	"gorm.io/gorm"
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -14,77 +14,38 @@ const (
 	configVapidPrivate = "vapid_private_key"
 )
 
-type VapidService struct {
-	publicKey  string
-	privateKey string
-	subject    string
-}
-
-func (s *VapidService) PublicKey() string  { return s.publicKey }
-func (s *VapidService) PrivateKey() string { return s.privateKey }
-func (s *VapidService) Subject() string    { return s.subject }
-
-func NewVapidService(db *gorm.DB) (*VapidService, error) {
-	subject := config.VapidSubject()
-
-	public := config.VapidPublicKey()
-	private := config.VapidPrivateKey()
-
-	if public == "" || private == "" {
-		stored, err := loadVapidKeys(db)
-		if err != nil {
-			return nil, err
-		}
-		if stored != nil {
-			public, private = stored[0], stored[1]
-		}
+func (s *NotificationService) OnStart(ctx context.Context) error {
+	if s.hasVapidKeys() {
+		return nil
 	}
-
-	if public == "" || private == "" {
-		var err error
-		private, public, err = webpush.GenerateVAPIDKeys()
-		if err != nil {
-			return nil, err
-		}
-		if err := persistVapidKeys(db, public, private); err != nil {
-			return nil, err
-		}
-	}
-
-	return &VapidService{publicKey: public, privateKey: private, subject: subject}, nil
-}
-
-func loadVapidKeys(db *gorm.DB) (*[2]string, error) {
-	public, ok, err := getAppConfig(db, configVapidPublic)
-	if err != nil || !ok {
-		return nil, err
-	}
-	private, ok, err := getAppConfig(db, configVapidPrivate)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return &[2]string{public, private}, nil
-}
-
-func persistVapidKeys(db *gorm.DB, public, private string) error {
-	if err := db.Create(&models.AppConfig{Key: configVapidPublic, Value: public}).Error; err != nil {
+	if err := s.loadVapidKeys(ctx); err != nil || s.hasVapidKeys() {
 		return err
 	}
-	return db.Create(&models.AppConfig{Key: configVapidPrivate, Value: private}).Error
+	return s.generateVapidKeys(ctx)
 }
 
-func getAppConfig(db *gorm.DB, key string) (string, bool, error) {
-	config := models.AppConfig{}
-	err := db.First(&config, "key = ?", key).Error
+func (s *NotificationService) hasVapidKeys() bool {
+	return s.vapid.PublicKey != "" && s.vapid.PrivateKey != ""
+}
+
+func (s *NotificationService) loadVapidKeys(ctx context.Context) error {
+	public, err := s.appConfig.Get(ctx, configVapidPublic)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return "", false, nil
-		}
-		return "", false, err
+		return err
 	}
-	return config.Value, true, nil
+	private, err := s.appConfig.Get(ctx, configVapidPrivate)
+	s.vapid.PublicKey, s.vapid.PrivateKey = public, gusset.Secret(private)
+	return err
 }
 
-func (s *VapidService) GetConfig() (dtos.VapidDto, error) {
-	return dtos.VapidDto{PublicKey: s.publicKey}, nil
+func (s *NotificationService) generateVapidKeys(ctx context.Context) error {
+	private, public, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		return err
+	}
+	s.vapid.PublicKey, s.vapid.PrivateKey = public, gusset.Secret(private)
+	return s.appConfig.Create(ctx,
+		models.AppConfig{Key: configVapidPublic, Value: public},
+		models.AppConfig{Key: configVapidPrivate, Value: private},
+	)
 }

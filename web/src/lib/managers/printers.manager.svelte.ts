@@ -1,9 +1,18 @@
-import { getPrinters, type Printer, type PrinterStatus } from '$lib/sdk';
+import {
+	getPrinters,
+	type LiveEvents,
+	type Printer,
+	type PrinterStatus,
+	type PrinterStatusEventDto
+} from '$lib/sdk';
 import { io, type Socket } from 'socket.io-client';
 import { SvelteMap } from 'svelte/reactivity';
 
+type ServerEvents = { [Name in keyof LiveEvents]: (data: LiveEvents[Name]) => void };
+type ClientEvents = { 'printer.replay': () => void };
+
 class PrinterManager {
-	private stateSocket?: Socket;
+	private stateSocket?: Socket<ServerEvents, ClientEvents>;
 	private initialized = false;
 
 	printers: Map<string, Printer> = new SvelteMap();
@@ -23,7 +32,7 @@ class PrinterManager {
 
 		await this.refreshPrinters();
 
-		const socket = io({
+		const socket: Socket<ServerEvents, ClientEvents> = io({
 			path: '/api/ws',
 			transports: ['websocket']
 		});
@@ -31,12 +40,13 @@ class PrinterManager {
 
 		socket.on('connect', () => {
 			console.log('Connected:', socket.id);
+			socket.emit('printer.replay');
 		});
 
-		socket.on('printer.status', (data) => this.handleMqttReport(JSON.parse(data)));
+		socket.on('printer.status', (data) => this.handleMqttReport(data));
 	}
 
-	private handleMqttReport(data: PrinterStatus & { serial: string }) {
+	private handleMqttReport(data: PrinterStatusEventDto) {
 		this.printerState.set(data.serial, data);
 	}
 
