@@ -17,3 +17,6 @@ type SendPush struct {
 	Title         string
 	Body          string
 }
+
+// OrderKey keeps the notifications of a printer in order, because a new one replaces the last one on the device.
+func (j SendPush) OrderKey() string { return j.DeviceID + ":" + j.PrinterSerial }
