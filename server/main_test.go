@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,12 @@ func (f *fakeGo2RTC) names() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Sorted(maps.Keys(f.streams))
+}
+
+func (f *fakeGo2RTC) source(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.streams[name]
 }
 
 func (f *fakeGo2RTC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -95,6 +102,22 @@ func admin(a *gussettest.App) *gussettest.Client {
 
 func report(a *gussettest.App, state string) {
 	a.Get[*services.PrinterService]().UpdateStatus(serial, &dtos.BambuPrintState{GcodeState: state})
+}
+
+// disconnectAfterWrite returns the context of a client that disconnects after the next write to the database.
+func disconnectAfterWrite(t *testing.T, a *gussettest.App) context.Context {
+	t.Helper()
+	ctx, disconnect := context.WithCancel(t.Context())
+	const commit = "gorm:commit_or_rollback_transaction"
+	callbacks := a.Get[*gorm.DB]().Callback()
+	after := func(*gorm.DB) { disconnect() }
+	if err := errors.Join(
+		callbacks.Update().After(commit).Replace("disconnect", after),
+		callbacks.Delete().After(commit).Replace("disconnect", after),
+	); err != nil {
+		t.Fatal(err)
+	}
+	return ctx
 }
 
 func states(screen *gussettest.Live) []string {
@@ -184,20 +207,34 @@ func TestPrinterHasACameraStream(t *testing.T) {
 	}
 }
 
-func TestCameraStreamIsRemovedWhenTheClientDisconnects(t *testing.T) {
+func TestAChangeCompletesWhenTheClientDisconnects(t *testing.T) {
 	a, camera := start(t)
-	admin(a).Put[models.Printer]("/printer", dtos.CreatePrinterDto{Serial: serial, Name: "P1S", HostIP: "127.0.0.1", AccessCode: "1234"})
+	ann := admin(a)
+	ann.Put[models.Printer]("/printer", dtos.CreatePrinterDto{Serial: serial, Name: "P1S", HostIP: "127.0.0.1", AccessCode: "1234"})
+	bob := ann.Post[dtos.UserDto]("/users", dtos.CreateUserDto{Username: "bob", Password: password})
+	byPath := dtos.PrinterPathDto{Serial: serial}
+	printers := a.Get[*services.PrinterService]()
 
-	ctx, disconnect := context.WithCancel(t.Context())
-	err := a.Get[*gorm.DB]().Callback().Delete().After("gorm:commit_or_rollback_transaction").Register("disconnect", func(*gorm.DB) { disconnect() })
-	if err != nil {
+	accessCode := "5678"
+	if _, err := printers.UpdatePrinter(disconnectAfterWrite(t, a), dtos.UpdatePrinterDto{PrinterPathDto: byPath, AccessCode: &accessCode}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Get[*services.PrinterService]().DeletePrinter(ctx, dtos.PrinterPathDto{Serial: serial}); err != nil {
+	if got := camera.source(serial); !strings.Contains(got, accessCode) {
+		t.Errorf("camera source after the update: %s", got)
+	}
+
+	if _, err := printers.DeletePrinter(disconnectAfterWrite(t, a), byPath); err != nil {
 		t.Fatal(err)
 	}
 	if got := camera.names(); len(got) != 0 {
 		t.Errorf("camera streams after the delete: %v", got)
+	}
+
+	if _, err := a.Get[*services.AuthService]().DeleteUser(disconnectAfterWrite(t, a), dtos.DeleteUserDto{ID: bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ann.Get[[]dtos.UserDto]("/users", nil); len(got) != 1 {
+		t.Errorf("users after the delete: %+v", got)
 	}
 }
 

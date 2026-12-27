@@ -61,6 +61,7 @@ func (s *PrinterService) ListPrinters(ctx context.Context, _ gusset.None) ([]mod
 }
 
 func (s *PrinterService) CreatePrinter(ctx context.Context, dto dtos.CreatePrinterDto) (*models.Printer, error) {
+	ctx = context.WithoutCancel(ctx)
 	printer, err := s.printerRepo.CreatePrinter(ctx, dto)
 	if err != nil {
 		return nil, err
@@ -73,6 +74,7 @@ func (s *PrinterService) CreatePrinter(ctx context.Context, dto dtos.CreatePrint
 }
 
 func (s *PrinterService) UpdatePrinter(ctx context.Context, dto dtos.UpdatePrinterDto) (*models.Printer, error) {
+	ctx = context.WithoutCancel(ctx)
 	existing, err := s.printerRepo.GetPrinterBySerial(ctx, dto.Serial)
 	if err != nil {
 		return nil, err
@@ -92,6 +94,7 @@ func (s *PrinterService) UpdatePrinter(ctx context.Context, dto dtos.UpdatePrint
 }
 
 func (s *PrinterService) DeletePrinter(ctx context.Context, in dtos.PrinterPathDto) (gusset.None, error) {
+	ctx = context.WithoutCancel(ctx)
 	if err := s.printerRepo.DeletePrinter(ctx, in.Serial); err != nil {
 		return gusset.None{}, err
 	}
@@ -255,10 +258,9 @@ func containsPrinter(printers []models.Printer, serial string) bool {
 	return false
 }
 
-// tryReconcileCameraStreams runs after a saved change of a printer. It keeps the
-// change when go2rtc is down, and completes when the client disconnects.
+// tryReconcileCameraStreams keeps a change of a printer when go2rtc is down.
 func (s *PrinterService) tryReconcileCameraStreams(ctx context.Context) {
-	if err := s.reconcileCameraStreams(context.WithoutCancel(ctx)); err != nil {
+	if err := s.reconcileCameraStreams(ctx); err != nil {
 		slog.Error("failed to reconcile camera streams", "error", err)
 	}
 }

@@ -92,6 +92,7 @@ func (s *AuthService) DeleteUser(ctx context.Context, in dtos.DeleteUserDto) (gu
 		return gusset.None{}, ErrDeleteOwnAccount
 	}
 
+	ctx = context.WithoutCancel(ctx)
 	if err := s.sessions.DeleteSessionsForUser(ctx, in.ID); err != nil {
 		return gusset.None{}, err
 	}
