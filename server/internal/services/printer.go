@@ -255,9 +255,10 @@ func containsPrinter(printers []models.Printer, serial string) bool {
 	return false
 }
 
-// tryReconcileCameraStreams keeps a change of a printer when go2rtc is down.
+// tryReconcileCameraStreams runs after a saved change of a printer. It keeps the
+// change when go2rtc is down, and completes when the client disconnects.
 func (s *PrinterService) tryReconcileCameraStreams(ctx context.Context) {
-	if err := s.reconcileCameraStreams(ctx); err != nil {
+	if err := s.reconcileCameraStreams(context.WithoutCancel(ctx)); err != nil {
 		slog.Error("failed to reconcile camera streams", "error", err)
 	}
 }

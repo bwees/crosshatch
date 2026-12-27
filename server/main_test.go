@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/bwees/gusset"
 	"github.com/bwees/gusset/gussettest"
 	"github.com/gorilla/websocket"
+	"gorm.io/gorm"
 )
 
 const (
@@ -94,6 +97,30 @@ func report(a *gussettest.App, state string) {
 	a.Get[*services.PrinterService]().UpdateStatus(serial, &dtos.BambuPrintState{GcodeState: state})
 }
 
+func states(screen *gussettest.Live) []string {
+	var states []string
+	for _, status := range screen.Events[dtos.PrinterStatusEventDto]("printer.status") {
+		states = append(states, status.Serial+" "+status.State)
+	}
+	return states
+}
+
+func subscribe(t *testing.T, user *gussettest.Client, push http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(push)
+	t.Cleanup(server.Close)
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Post[gusset.None]("/notifications/subscribe", dtos.PushSubscriptionDto{
+		DeviceId: deviceID,
+		Endpoint: server.URL,
+		P256dh:   base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
+		Auth:     base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
+	})
+}
+
 func TestSignIn(t *testing.T) {
 	a, _ := start(t)
 	browser := a.Visitor()
@@ -157,6 +184,23 @@ func TestPrinterHasACameraStream(t *testing.T) {
 	}
 }
 
+func TestCameraStreamIsRemovedWhenTheClientDisconnects(t *testing.T) {
+	a, camera := start(t)
+	admin(a).Put[models.Printer]("/printer", dtos.CreatePrinterDto{Serial: serial, Name: "P1S", HostIP: "127.0.0.1", AccessCode: "1234"})
+
+	ctx, disconnect := context.WithCancel(t.Context())
+	err := a.Get[*gorm.DB]().Callback().Delete().After("gorm:commit_or_rollback_transaction").Register("disconnect", func(*gorm.DB) { disconnect() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Get[*services.PrinterService]().DeletePrinter(ctx, dtos.PrinterPathDto{Serial: serial}); err != nil {
+		t.Fatal(err)
+	}
+	if got := camera.names(); len(got) != 0 {
+		t.Errorf("camera streams after the delete: %v", got)
+	}
+}
+
 func TestLiveStatus(t *testing.T) {
 	a, _ := start(t)
 	ann := admin(a)
@@ -168,12 +212,22 @@ func TestLiveStatus(t *testing.T) {
 	report(a, dtos.GcodeFinish)
 	a.Settle()
 
-	var states []string
-	for _, status := range screen.Events[dtos.PrinterStatusEventDto]("printer.status") {
-		states = append(states, status.Serial+" "+status.State)
+	if want := []string{serial + " " + dtos.GcodeRunning, serial + " " + dtos.GcodeFinish}; !slices.Equal(states(screen), want) {
+		t.Errorf("live states %v, want %v", states(screen), want)
 	}
-	if want := []string{serial + " " + dtos.GcodeRunning, serial + " " + dtos.GcodeFinish}; !slices.Equal(states, want) {
-		t.Errorf("live states %v, want %v", states, want)
+}
+
+func TestLiveStatusWhenNotificationsFail(t *testing.T) {
+	a, _ := start(t)
+	screen := admin(a).Live("/ws")
+	if err := a.Get[*gorm.DB]().Migrator().DropTable(&models.PushSubscription{}); err != nil {
+		t.Fatal(err)
+	}
+
+	report(a, dtos.GcodeFailed)
+	a.Settle()
+	if want := []string{serial + " " + dtos.GcodeFailed}; !slices.Equal(states(screen), want) {
+		t.Errorf("live states %v, want %v", states(screen), want)
 	}
 }
 
@@ -184,18 +238,7 @@ func TestPushWhenAPrintCompletes(t *testing.T) {
 	answers := make(chan int, 2)
 	answers <- http.StatusCreated
 	answers <- http.StatusGone
-	push := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(<-answers) }))
-	t.Cleanup(push.Close)
-	key, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ann.Post[gusset.None]("/notifications/subscribe", dtos.PushSubscriptionDto{
-		DeviceId: deviceID,
-		Endpoint: push.URL,
-		P256dh:   base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
-		Auth:     base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
-	})
+	subscribe(t, ann, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(<-answers) })
 	path := dtos.NotificationSettingsPathDto{DeviceId: deviceID, Serial: serial}
 	settings := dtos.NotificationSettingsDto{Enabled: true, NotifyComplete: true}
 	ann.Put[dtos.NotificationSettingsDto]("/notifications/settings/{deviceId}/{serial}", dtos.UpdateNotificationSettingsDto{NotificationSettingsPathDto: path, NotificationSettingsDto: settings})
@@ -214,6 +257,25 @@ func TestPushWhenAPrintCompletes(t *testing.T) {
 	ann.Post[gusset.None]("/notifications/test", test)
 	a.Settle()
 	ann.Fails("not_found", "POST", "/notifications/test", test)
+}
+
+func TestPushRetryDoesNotReachTheNextUserOfADevice(t *testing.T) {
+	a, _ := start(t)
+	ann, bob := admin(a), a.Visitor()
+	ann.Post[dtos.UserDto]("/users", dtos.CreateUserDto{Username: "bob", Password: password})
+	bob.Post[dtos.UserDto]("/auth/login", dtos.LoginDto{Username: "bob", Password: password})
+
+	var received atomic.Int32
+	subscribe(t, ann, func(w http.ResponseWriter, _ *http.Request) {
+		subscribe(t, bob, func(http.ResponseWriter, *http.Request) { received.Add(1) })
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	ann.Post[gusset.None]("/notifications/test", dtos.TestNotificationDto{DeviceId: deviceID, Serial: serial})
+	a.Settle()
+
+	if received.Load() != 0 {
+		t.Error("bob received the notification of ann")
+	}
 }
 
 func TestCameraProxy(t *testing.T) {

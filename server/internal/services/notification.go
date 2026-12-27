@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"crosshatch/internal/config"
@@ -95,9 +96,17 @@ func classifyTransition(name string, prev, next *dtos.PrinterStatus) (pushMessag
 	return pushMessage{}, false
 }
 
-// statusChanged sends a push notification to every device subscribed to the
-// transition for this printer.
+// statusChanged returns no error, because gusset then skips the live update.
 func (s *NotificationService) statusChanged(ctx context.Context, e events.PrinterStatusChanged) error {
+	if err := s.notify(ctx, e); err != nil {
+		slog.Error("failed to notify devices", "serial", e.Serial, "error", err)
+	}
+	return nil
+}
+
+// notify sends a push notification to every device subscribed to the
+// transition for this printer.
+func (s *NotificationService) notify(ctx context.Context, e events.PrinterStatusChanged) error {
 	msg, ok := classifyTransition(s.printerName(ctx, e.Serial), e.Previous, &e.Status)
 	if !ok {
 		return nil
@@ -110,7 +119,7 @@ func (s *NotificationService) statusChanged(ctx context.Context, e events.Printe
 
 	pushes := make([]events.SendPush, len(subs))
 	for i, sub := range subs {
-		pushes[i] = events.SendPush{DeviceID: sub.DeviceID, PrinterSerial: e.Serial, Title: msg.Title, Body: msg.Body}
+		pushes[i] = events.SendPush{DeviceID: sub.DeviceID, UserID: sub.UserID, PrinterSerial: e.Serial, Title: msg.Title, Body: msg.Body}
 	}
 	return s.jobs.EnqueueAll(ctx, pushes)
 }
@@ -125,7 +134,7 @@ func (s *NotificationService) printerName(ctx context.Context, serial string) st
 
 func (s *NotificationService) sendPush(ctx context.Context, job events.SendPush) error {
 	sub, err := s.notifications.GetSubscriptionByDevice(ctx, job.DeviceID)
-	if err != nil || sub == nil {
+	if err != nil || sub == nil || sub.UserID != job.UserID {
 		return err
 	}
 
@@ -188,6 +197,7 @@ func (s *NotificationService) SendTest(ctx context.Context, in dtos.TestNotifica
 	}
 	return gusset.None{}, s.jobs.Enqueue(ctx, events.SendPush{
 		DeviceID:      in.DeviceId,
+		UserID:        sub.UserID,
 		PrinterSerial: in.Serial,
 		Title:         "Test notification",
 		Body:          s.printerName(ctx, in.Serial) + " notifications are working",

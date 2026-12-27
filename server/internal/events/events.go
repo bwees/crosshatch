@@ -9,9 +9,10 @@ type PrinterStatusChanged struct {
 	Status   dtos.PrinterStatus
 }
 
-// SendPush is a job: deliver one notification to one device.
+// SendPush is a job: deliver one notification to one device of a user.
 type SendPush struct {
 	DeviceID      string
+	UserID        string
 	PrinterSerial string
 	Title         string
 	Body          string
